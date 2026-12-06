@@ -38,9 +38,6 @@ library
         Data.Array.Accelerate.IO.Foreign.Ptr
         Data.Array.Accelerate.IO.Foreign.ForeignPtr
 
-  other-modules:
-        Data.Array.Accelerate.IO.Foreign.Internal
-
   default-language:
         Haskell2010
 
