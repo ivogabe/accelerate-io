@@ -24,12 +24,13 @@
 -- @since 0.1.0.0
 --
 
-module Data.Array.Accelerate.IO.Data.Vector.Generic.Mutable
-  where
+module Data.Array.Accelerate.IO.Data.Vector.Generic.Mutable (
+  MArray, MVector
+) where
 
-import Data.Array.Accelerate.Array.Data
-import Data.Array.Accelerate.Array.Unique
+import Data.Array.Accelerate.Array.Buffer
 import Data.Array.Accelerate.Lifetime
+import Data.Array.Accelerate.Representation.Elt
 import Data.Array.Accelerate.Representation.Type
 import Data.Array.Accelerate.Sugar.Elt
 import Data.Array.Accelerate.Sugar.Shape
@@ -37,10 +38,12 @@ import Data.Array.Accelerate.Type
 
 import qualified Data.Vector.Generic.Mutable                        as V
 
+import Control.Monad
 import Control.Monad.Primitive
 import Data.Typeable
 import Foreign.Marshal.Utils
 import Foreign.Storable
+import Foreign.Ptr
 import Prelude                                                      hiding ( length )
 
 import GHC.Base
@@ -50,11 +53,10 @@ import GHC.ForeignPtr
 -- | Dense, regular, mutable, multi-dimensional arrays
 --
 data MArray sh s e where
-  MArray  :: EltR sh                        -- extent of dimensions == shape
-          -> MutableArrayData (EltR e)      -- mutable array payload
+  MArray  :: EltR sh                        -- ^ offset, used to implement slice (via basicUnsafeSlice)
+          -> EltR sh                        -- ^ extent of dimensions == shape
+          -> MutableBuffers (EltR e)        -- ^ mutable array payload
           -> MArray sh s e
-
-deriving instance Typeable MArray
 
 type MVector = MArray DIM1
 
@@ -66,206 +68,76 @@ instance Elt e => V.MVector MVector e where
   {-# INLINE basicInitialize  #-}
   {-# INLINE basicUnsafeRead  #-}
   {-# INLINE basicUnsafeWrite #-}
+  {-# INLINE basicUnsafeClear #-}
+  {-# INLINE basicSet         #-}
   {-# INLINE basicUnsafeCopy  #-}
-  basicLength (MArray ((), n) _) = n
+  basicLength (MArray _ ((), n) _) = n
 
-  basicUnsafeSlice j m (MArray _ mad) = MArray ((),m) (go (eltR @e) mad)
+  basicUnsafeSlice j m (MArray ((), offset) _ buffers) =
+    MArray ((), offset + j) ((),m) buffers
+
+  basicOverlaps (MArray ((), i) ((),m) buffers1) (MArray ((), j) ((),n) buffers2) =
+    (between i (j, j + n) || between j (i, i + m))
+    && go (eltR @e) buffers1 buffers2
     where
-      go :: TypeR a -> MutableArrayData a -> MutableArrayData a
-      go TupRunit           ()       = ()
-      go (TupRpair aR1 aR2) (a1, a2) = (go aR1 a1, go aR2 a2)
-      go (TupRsingle aR)    a        = scalar aR a
-
-      scalar :: ScalarType a -> MutableArrayData a -> MutableArrayData a
-      scalar (SingleScalarType t) a = single t a 1
-      scalar (VectorScalarType t) a = vector t a
-
-      vector :: VectorType a -> MutableArrayData a -> MutableArrayData a
-      vector (VectorType w t) a
-        | SingleArrayDict <- singleArrayDict t
-        = single t a w
-
-      single :: SingleType a -> MutableArrayData a -> Int -> MutableArrayData a
-      single (NumSingleType t) = num t
-
-      num :: NumType a -> MutableArrayData a -> Int -> MutableArrayData a
-      num (IntegralNumType t) = integral t
-      num (FloatingNumType t) = floating t
-
-      integral :: IntegralType a -> MutableArrayData a -> Int -> MutableArrayData a
-      integral TypeInt    = slice
-      integral TypeInt8   = slice
-      integral TypeInt16  = slice
-      integral TypeInt32  = slice
-      integral TypeInt64  = slice
-      integral TypeWord   = slice
-      integral TypeWord8  = slice
-      integral TypeWord16 = slice
-      integral TypeWord32 = slice
-      integral TypeWord64 = slice
-
-      floating :: FloatingType a -> MutableArrayData a -> Int -> MutableArrayData a
-      floating TypeHalf   = slice
-      floating TypeFloat  = slice
-      floating TypeDouble = slice
-
-      slice :: forall a. Storable a => UniqueArray a -> Int -> UniqueArray a
-      slice (UniqueArray uid (Lifetime lft w fp)) s =
-        UniqueArray uid (Lifetime lft w (plusForeignPtr fp (j * s * sizeOf (undefined::a))))
-
-  basicOverlaps (MArray ((),m) mad1) (MArray ((),n) mad2) = go (eltR @e) mad1 mad2
-    where
-      go :: TypeR a -> MutableArrayData a -> MutableArrayData a -> Bool
+      go :: forall a. TypeR a -> MutableBuffers a -> MutableBuffers a -> Bool
       go TupRunit           ()       ()       = False
       go (TupRpair aR1 aR2) (a1, a2) (b1, b2) = go aR1 a1 b1 || go aR2 a2 b2
-      go (TupRsingle aR)    a        b        = scalar aR a b
+      go (TupRsingle aR)    a        b
+        | Refl <- reprIsSingle @ScalarType @a @MutableBuffer aR
+        , MutableBuffer a' <- a
+        , MutableBuffer b' <- b
+        = a' == b'
 
-      scalar :: ScalarType a -> MutableArrayData a -> MutableArrayData a -> Bool
-      scalar (SingleScalarType t) a b = single t a b 1
-      scalar (VectorScalarType t) a b = vector t a b
+      between :: Int -> (Int, Int) -> Bool
+      between x (y, z) = x >= y && x < z
 
-      vector :: VectorType a -> MutableArrayData a -> MutableArrayData a -> Bool
-      vector (VectorType w t) a b
-        | SingleArrayDict <- singleArrayDict t
-        = single t a b w
+  basicUnsafeNew n = unsafePrimToPrim $ MArray ((), 0) ((),n) <$> newBuffers (eltR @e) n
 
-      single :: SingleType a -> MutableArrayData a -> MutableArrayData a -> Int -> Bool
-      single (NumSingleType t) = num t
-
-      num :: NumType a -> MutableArrayData a -> MutableArrayData a -> Int -> Bool
-      num (IntegralNumType t) = integral t
-      num (FloatingNumType t) = floating t
-
-      integral :: IntegralType a -> MutableArrayData a -> MutableArrayData a -> Int -> Bool
-      integral TypeInt    = overlaps
-      integral TypeInt8   = overlaps
-      integral TypeInt16  = overlaps
-      integral TypeInt32  = overlaps
-      integral TypeInt64  = overlaps
-      integral TypeWord   = overlaps
-      integral TypeWord8  = overlaps
-      integral TypeWord16 = overlaps
-      integral TypeWord32 = overlaps
-      integral TypeWord64 = overlaps
-
-      floating :: FloatingType a -> MutableArrayData a -> MutableArrayData a -> Int -> Bool
-      floating TypeHalf   = overlaps
-      floating TypeFloat  = overlaps
-      floating TypeDouble = overlaps
-
-      overlaps :: forall a. Storable a => UniqueArray a -> UniqueArray a -> Int -> Bool
-      overlaps (UniqueArray _ (Lifetime _ _ (ForeignPtr addr1# c1))) (UniqueArray _ (Lifetime _ _ (ForeignPtr addr2# c2))) s =
-        let i = I# (addr2Int# addr1#)
-            j = I# (addr2Int# addr2#)
-            k = s * sizeOf (undefined::a)
+  basicInitialize (MArray ((), i) ((),n) buffers) = unsafePrimToPrim $ void $ traverseDistribute f (eltR @e) buffers
+    where
+      f :: ScalarType t -> MutableBuffer t -> IO (MutableBuffer t)
+      f tp b@(MutableBuffer fptr) = withForeignPtr fptr $ \ptr ->
+        let
+          sz = scalarTypeSize tp
+          ptr' :: Ptr Word8
+          ptr' = plusPtr (castPtr ptr) (i * sz)
         in
-        same c1 c2 && (between i j (j + n*k) || between j i (i + m*k))
+          b <$ fillBytes ptr' 0 (n * sz)
 
-      same :: ForeignPtrContents -> ForeignPtrContents -> Bool
-      same (PlainPtr  mba1#)   (PlainPtr  mba2#)   = isTrue# (sameMutableByteArray# mba1# mba2#)
-      same (MallocPtr mba1# _) (MallocPtr mba2# _) = isTrue# (sameMutableByteArray# mba1# mba2#)
-      -- same PlainForeignPtr{}   PlainForeignPtr{}   = False  -- probably?
-      same _                   _                   = False  -- probably? should we still check whether the address ranges overlap?
+  basicUnsafeRead  (MArray ((), offset) _ mad) i   = unsafePrimToPrim $ toElt <$> readBuffers (eltR @e) mad (offset + i)
+  basicUnsafeWrite (MArray ((), offset) _ mad) i v = unsafePrimToPrim $ writeBuffers (eltR @e) mad (offset + i) (fromElt v)
 
-      between :: Int -> Int -> Int -> Bool
-      between x y z = x >= y && x < z
+  -- Noop, since arrays do not contain references to external objects
+  basicClear _ = return ()
 
-  basicUnsafeNew n = unsafePrimToPrim $ MArray ((),n) <$> newArrayData (eltR @e) n
-
-  basicInitialize (MArray ((),n) mad) = unsafePrimToPrim $ go (eltR @e) mad
+  basicSet (MArray ((), i) ((), n) buffers) value = unsafePrimToPrim $ go (eltR @e) buffers (fromElt value)
     where
-      go :: TypeR a -> MutableArrayData a -> IO ()
-      go TupRunit           ()       = return ()
-      go (TupRpair aR1 aR2) (a1, a2) = go aR1 a1 >> go aR2 a2
-      go (TupRsingle aR)    a        = scalar aR a
+      go :: forall a. TypeR a -> MutableBuffers a -> a -> IO ()
+      go TupRunit () () = return ()
+      go (TupRpair t1 t2) (b1, b2) (v1, v2) = go t1 b1 v1 >> go t2 b2 v2
+      go (TupRsingle t) b v
+        | Refl <- reprIsSingle @ScalarType @a @MutableBuffer t
+        , MutableBuffer fptr <- b
+        , ScalarArrayDict <- scalarArrayDict t
+        = withForeignPtr fptr $ \ptr -> writes (plusPtr ptr i) v n
 
-      scalar :: ScalarType a -> MutableArrayData a -> IO ()
-      scalar (SingleScalarType t) a = single t a 1
-      scalar (VectorScalarType t) a = vector t a
+      writes :: Storable a => Ptr a -> a -> Int -> IO ()
+      writes _ _ 0 = return ()
+      writes ptr v m = pokeElemOff ptr j v >> writes ptr v j
+        where
+          j = m - 1
 
-      vector :: VectorType a -> MutableArrayData a -> IO ()
-      vector (VectorType w t) a
-        | SingleArrayDict <- singleArrayDict t
-        = single t a w
-
-      single :: SingleType a -> MutableArrayData a -> Int -> IO ()
-      single (NumSingleType t) = num t
-
-      num :: NumType a -> MutableArrayData a -> Int -> IO ()
-      num (IntegralNumType t) = integral t
-      num (FloatingNumType t) = floating t
-
-      integral :: IntegralType a -> MutableArrayData a -> Int -> IO ()
-      integral TypeInt    = initialise
-      integral TypeInt8   = initialise
-      integral TypeInt16  = initialise
-      integral TypeInt32  = initialise
-      integral TypeInt64  = initialise
-      integral TypeWord   = initialise
-      integral TypeWord8  = initialise
-      integral TypeWord16 = initialise
-      integral TypeWord32 = initialise
-      integral TypeWord64 = initialise
-
-      floating :: FloatingType a -> MutableArrayData a -> Int -> IO ()
-      floating TypeHalf   = initialise
-      floating TypeFloat  = initialise
-      floating TypeDouble = initialise
-
-      initialise :: forall a. Storable a => UniqueArray a -> Int -> IO ()
-      initialise ua s = withUniqueArrayPtr ua $ \p -> fillBytes p 0 (n * s * sizeOf (undefined::a))
-
-  basicUnsafeRead  (MArray _ mad) i   = unsafePrimToPrim $ toElt <$> readArrayData (eltR @e) mad i
-  basicUnsafeWrite (MArray _ mad) i v = unsafePrimToPrim $ writeArrayData (eltR @e) mad i (fromElt v)
-
-  basicUnsafeCopy (MArray _ dst) (MArray ((),n) src) = unsafePrimToPrim $ go (eltR @e) dst src
+  basicUnsafeCopy (MArray ((), dstOffset) _ dst) (MArray ((), srcOffset) ((), n) src) = unsafePrimToPrim $ go (eltR @e) dst src
     where
-      go :: TypeR a -> MutableArrayData a -> MutableArrayData a -> IO ()
-      go TupRunit           ()       ()       = return ()
-      go (TupRpair aR1 aR2) (a1, a2) (b1, b2) = go aR1 a1 b1 >> go aR2 a2 b2
-      go (TupRsingle aR)    a        b        = scalar aR a b
-
-      scalar :: ScalarType a -> MutableArrayData a -> MutableArrayData a -> IO ()
-      scalar (SingleScalarType t) a b = single t a b 1
-      scalar (VectorScalarType t) a b = vector t a b
-
-      vector :: VectorType a -> MutableArrayData a -> MutableArrayData a -> IO ()
-      vector (VectorType w t) a b
-        | SingleArrayDict <- singleArrayDict t
-        = single t a b w
-
-      single :: SingleType a -> MutableArrayData a -> MutableArrayData a -> Int -> IO ()
-      single (NumSingleType t) = num t
-
-      num :: NumType a -> MutableArrayData a -> MutableArrayData a -> Int -> IO ()
-      num (IntegralNumType t) = integral t
-      num (FloatingNumType t) = floating t
-
-      integral :: IntegralType a -> MutableArrayData a -> MutableArrayData a -> Int -> IO ()
-      integral TypeInt    = copy
-      integral TypeInt8   = copy
-      integral TypeInt16  = copy
-      integral TypeInt32  = copy
-      integral TypeInt64  = copy
-      integral TypeWord   = copy
-      integral TypeWord8  = copy
-      integral TypeWord16 = copy
-      integral TypeWord32 = copy
-      integral TypeWord64 = copy
-
-      floating :: FloatingType a -> MutableArrayData a -> MutableArrayData a -> Int -> IO ()
-      floating TypeHalf   = copy
-      floating TypeFloat  = copy
-      floating TypeDouble = copy
-
-      copy :: forall a. Storable a => UniqueArray a -> UniqueArray a -> Int -> IO ()
-      copy uu uv s =
-        withUniqueArrayPtr uu $ \u ->
-        withUniqueArrayPtr uv $ \v ->
-          copyBytes u v (n * s * sizeOf (undefined::a))
-
-#if !MIN_VERSION_base(4,10,0)
-plusForeignPtr :: ForeignPtr a -> Int -> ForeignPtr b
-plusForeignPtr (ForeignPtr addr# c) (I# i#) = ForeignPtr (plusAddr# addr# i#) c
-#endif
-
+      go :: forall a. TypeR a -> MutableBuffers a -> MutableBuffers a -> IO ()
+      go TupRunit         ()       ()       = return ()
+      go (TupRpair t1 t2) (a1, a2) (b1, b2) = go t1 a1 b1 >> go t2 a2 b2
+      go (TupRsingle t)   a        b
+        | Refl <- reprIsSingle @ScalarType @a @MutableBuffer t
+        , MutableBuffer afptr <- a
+        , MutableBuffer bfptr <- b
+        , ScalarArrayDict <- scalarArrayDict t
+        = withForeignPtr afptr $ \aptr ->
+          withForeignPtr bfptr $ \bptr ->
+            copyBytes aptr bptr (n * sizeOf (undefined::a))
