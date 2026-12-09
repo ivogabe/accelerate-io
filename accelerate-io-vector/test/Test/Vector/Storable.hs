@@ -2,6 +2,7 @@
 {-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE TypeApplications    #-}
 {-# LANGUAGE TypeFamilies        #-}
+{-# LANGUAGE TypeOperators       #-}
 -- |
 -- Module      : Test.Vector.Storable
 -- Copyright   : [2017..2020] The Accelerate Team
@@ -20,7 +21,7 @@ import Test.Tasty
 import Test.Tasty.Hedgehog
 
 import Data.Array.Accelerate                                        ( Shape, Elt, Z(..), (:.)(..) )
-import Data.Array.Accelerate.Sugar.Elt                              ( EltR )
+import Data.Array.Accelerate.Sugar.Elt                              ( EltR, fromElt, toElt )
 import Data.Array.Accelerate.Sugar.Shape                            ( rank )
 import Data.Array.Accelerate.Data.Complex
 import Data.Array.Accelerate.IO.Data.Vector.Storable                as A
@@ -34,6 +35,8 @@ import qualified Hedgehog.Range                                     as Range
 
 import Data.Char
 import Data.Word
+import Data.Primitive.Vec
+import Data.Primitive.Types
 import Text.Printf
 import Prelude                                                      as P
 
@@ -106,21 +109,21 @@ test_a2s_t2 dim e =
 
 
 test_s2a_complex
-    :: forall e. ( Show e, Storable e, Elt (Complex e), Eq e
-                 , Vectors (EltR (Complex e)) ~ Vector e
+    :: forall e. ( Show e, Storable e, Prim e, Elt (Complex e), Eq e
+                 , EltR (Complex e) ~ Vec2 e
                  )
     => Gen (Complex e)
     -> Property
 test_s2a_complex e =
   property $ do
     sh@(Z :. n) <- forAll dim1
-    svec        <- forAll (storable n e)
+    svec        <- forAll (storable n (fromElt <$> e))
     --
-    S.toList svec === A.toList (A.fromVectors sh (S.unsafeCast svec :: S.Vector e))
+    S.toList svec === P.map fromElt (A.toList (A.fromVectors sh svec) :: [Complex e])
 
 test_a2s_complex
-    :: forall sh e. ( Show sh, Shape sh, Show e, Storable e, Elt (Complex e), Eq sh, Eq e
-                    , Vectors (EltR (Complex e)) ~ Vector e
+    :: forall sh e. ( Show sh, Shape sh, Show e, Storable e, Prim e, Elt (Complex e), Eq sh, Eq e
+                    , EltR (Complex e) ~ Vec2 e
                     )
     => Gen sh
     -> Gen (Complex e)
@@ -130,7 +133,7 @@ test_a2s_complex dim e =
     sh  <- forAll dim
     arr <- forAll (array sh e)
     --
-    A.toList arr === S.toList (S.unsafeCast (A.toVectors arr) :: S.Vector (Complex e))
+    A.toList arr === P.map toElt (S.toList (A.toVectors arr))
 
 
 test_a2s_dim
