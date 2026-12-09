@@ -1,3 +1,6 @@
+{-# LANGUAGE BangPatterns #-}
+{-# LANGUAGE MagicHash #-}
+{-# LANGUAGE UnboxedTuples #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 -- |
 -- Module      : Data.Array.Accelerate.IO.Data.Vector.Primitive.Internal
@@ -12,30 +15,53 @@
 module Data.Array.Accelerate.IO.Data.Vector.Primitive.Internal
   where
 
-import Data.Primitive                                               ( sizeOf )
-
 import Data.Vector.Primitive
+import Data.Array.Byte
 
-import Data.Array.Accelerate.Array.Unique
-import Data.Array.Accelerate.Lifetime
-import Data.Array.Accelerate.IO.Data.Primitive.ByteArray
+import Data.Array.Accelerate.Array.Buffer
+import Data.Array.Accelerate.Representation.Elt
+import Data.Array.Accelerate.Type
 
+import Foreign.ForeignPtr
 import System.IO.Unsafe
+
+import GHC.Exts
+import GHC.IO (IO(..))
 
 
 -- Convert a primitive vector into a unique array
 --
-{-# INLINE uniqueArrayOfVector #-}
-uniqueArrayOfVector :: forall a. Prim a => Vector a -> UniqueArray a
-uniqueArrayOfVector (Vector o l ba)
-  = unsafePerformIO
-  $ newUniqueArray =<< foreignPtrOfByteArray o (l * sizeOf (undefined::a)) ba
+{-# INLINE bufferOfVector #-}
+bufferOfVector :: forall a. ScalarType a -> Vector a -> Buffer a
+bufferOfVector tp (Vector offset n (ByteArray ba#)) =
+  unsafePerformIO $ do
+    let sz = scalarTypeSize tp
+    let !(I# byteSize#) = sz * n
+    let !(I# byteOffset#) = offset * n
+    MutableBuffer newFptr <- newBuffer tp n
+    -- Copy contents of ByteArray# to newly allocated buffer
+    withForeignPtr newFptr $ \(Ptr newPtr#) ->
+      IO $ \s -> (# copyByteArrayToAddr# ba# byteOffset# newPtr# byteSize# s, () #)
+    return $ Buffer newFptr
 
 -- Convert a unique array into a primitive vector
 --
-{-# INLINE vectorOfUniqueArray #-}
-vectorOfUniqueArray :: forall a. Prim a => Int -> UniqueArray a -> Vector a
-vectorOfUniqueArray n ua
-  = unsafePerformIO
-  $ Vector 0 n `fmap` byteArrayOfForeignPtr (n * sizeOf (undefined::a)) (unsafeGetValue (uniqueArrayData ua))
+{-# INLINE vectorOfBuffer #-}
+vectorOfBuffer :: forall a. ScalarType a -> Int -> Buffer a -> Vector a
+vectorOfBuffer tp n (Buffer fptr) =
+  unsafePerformIO $ do
+    let sz = scalarTypeSize tp
+    let !(I# byteSize#) = sz * n
+    MutableByteArray mba# <- newByteArray byteSize#
+    withForeignPtr fptr $ \(Ptr addr#) ->
+      IO $ \s -> (# copyAddrToByteArray# addr# mba# 0# byteSize# s, () #)
+    ba <- unsafeFreezeByteArray mba#
+    return $ Vector 0 n ba
 
+newByteArray :: Int# -> IO (MutableByteArray RealWorld)
+newByteArray size# = IO $ \s -> case newByteArray# size# s of
+  (# s', mba# #) -> (# s', MutableByteArray mba# #)
+
+unsafeFreezeByteArray :: MutableByteArray# RealWorld -> IO ByteArray
+unsafeFreezeByteArray mba# = IO $ \s -> case unsafeFreezeByteArray# mba# s of
+  (# s', ba# #) -> (# s', ByteArray ba# #)

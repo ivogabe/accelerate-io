@@ -28,198 +28,191 @@ import qualified Data.Vector.Unboxed                                as U
 
 import Data.Array.Accelerate.IO.Data.Vector.Primitive.Internal
 
-import Data.Array.Accelerate.Array.Data
+import Data.Array.Accelerate.Array.Buffer
 import Data.Array.Accelerate.Sugar.Array                            as A hiding ( Vector )
 import Data.Array.Accelerate.Sugar.Shape
 import Data.Array.Accelerate.Sugar.Elt
+import Data.Array.Accelerate.Type
 import qualified Data.Array.Accelerate.Representation.Array         as R
 import qualified Data.Array.Accelerate.Representation.Shape         as R
 
-import Data.Int
-import Data.Word
 
-
--- | /O(n)/ (typically). Convert an Unboxed vector into an Accelerate array.
+-- | /O(n)/. Convert an Unboxed vector into an Accelerate array.
 --
--- If the underlying vectors are pinned then this can be done without copying.
---
--- See also: <https://ghc.haskell.org/trac/ghc/ticket/5556>
+-- If the underlying vectors are always copied.
 --
 -- @since 0.1.0.0@
 --
 {-# INLINE fromUnboxed #-}
 fromUnboxed :: Unbox e => Vector e -> Array DIM1 e
-fromUnboxed v = Array (R.Array ((), U.length v) (arrayDataOfUnboxed v))
+fromUnboxed v = Array (R.Array ((), U.length v) (buffersOfUnboxed v))
 
 
--- | /O(1)/ (typically). Convert an Accelerate array into an Unboxed vector.
---
--- If the array data was allocated by Accelerate, this can typically be done
--- without copying. The resulting vector will be pinned.
+-- | /O(n)/. Convert an Accelerate array into an Unboxed vector.
 --
 -- @since 0.1.0.0@
 --
 {-# INLINE toUnboxed #-}
 toUnboxed :: forall sh e. (Shape sh, Unbox e) => Array sh e -> Vector e
-toUnboxed (Array (R.Array sh adata)) = unboxedOfArrayData (R.size (shapeR @sh) sh) adata
+toUnboxed (Array (R.Array sh adata)) = unboxedOfBuffers (R.size (shapeR @sh) sh) adata
 
 
 -- Instances
 -- ---------
 
 class (U.Unbox e, Elt e) => Unbox e where
-  arrayDataOfUnboxed :: U.Vector e -> ArrayData (EltR e)
-  unboxedOfArrayData :: Int -> ArrayData (EltR e) -> U.Vector e
+  buffersOfUnboxed :: U.Vector e -> Buffers (EltR e)
+  unboxedOfBuffers :: Int -> Buffers (EltR e) -> U.Vector e
 
 instance Unbox () where
-  {-# INLINE arrayDataOfUnboxed #-}
-  {-# INLINE unboxedOfArrayData #-}
-  arrayDataOfUnboxed V_Unit{} = ()
-  unboxedOfArrayData !n () = V_Unit n
+  {-# INLINE buffersOfUnboxed #-}
+  {-# INLINE unboxedOfBuffers #-}
+  buffersOfUnboxed V_Unit{} = ()
+  unboxedOfBuffers !n () = V_Unit n
 
 instance Unbox Int where
-  {-# INLINE arrayDataOfUnboxed #-}
-  {-# INLINE unboxedOfArrayData #-}
-  arrayDataOfUnboxed (V_Int v) = uniqueArrayOfVector v
-  unboxedOfArrayData !n v = V_Int (vectorOfUniqueArray n v)
+  {-# INLINE buffersOfUnboxed #-}
+  {-# INLINE unboxedOfBuffers #-}
+  buffersOfUnboxed (V_Int v) = bufferOfVector scalarType v
+  unboxedOfBuffers !n v = V_Int (vectorOfBuffer scalarType n v)
 
 instance Unbox Int8 where
-  {-# INLINE arrayDataOfUnboxed #-}
-  {-# INLINE unboxedOfArrayData #-}
-  arrayDataOfUnboxed (V_Int8 v) = uniqueArrayOfVector v
-  unboxedOfArrayData !n v = V_Int8 (vectorOfUniqueArray n v)
+  {-# INLINE buffersOfUnboxed #-}
+  {-# INLINE unboxedOfBuffers #-}
+  buffersOfUnboxed (V_Int8 v) = bufferOfVector scalarType v
+  unboxedOfBuffers !n v = V_Int8 (vectorOfBuffer scalarType n v)
 
 instance Unbox Int16 where
-  {-# INLINE arrayDataOfUnboxed #-}
-  {-# INLINE unboxedOfArrayData #-}
-  arrayDataOfUnboxed (V_Int16 v) = uniqueArrayOfVector v
-  unboxedOfArrayData !n v = V_Int16 (vectorOfUniqueArray n v)
+  {-# INLINE buffersOfUnboxed #-}
+  {-# INLINE unboxedOfBuffers #-}
+  buffersOfUnboxed (V_Int16 v) = bufferOfVector scalarType v
+  unboxedOfBuffers !n v = V_Int16 (vectorOfBuffer scalarType n v)
 
 instance Unbox Int32 where
-  {-# INLINE arrayDataOfUnboxed #-}
-  {-# INLINE unboxedOfArrayData #-}
-  arrayDataOfUnboxed (V_Int32 v) = uniqueArrayOfVector v
-  unboxedOfArrayData !n v = V_Int32 (vectorOfUniqueArray n v)
+  {-# INLINE buffersOfUnboxed #-}
+  {-# INLINE unboxedOfBuffers #-}
+  buffersOfUnboxed (V_Int32 v) = bufferOfVector scalarType v
+  unboxedOfBuffers !n v = V_Int32 (vectorOfBuffer scalarType n v)
 
 instance Unbox Int64 where
-  {-# INLINE arrayDataOfUnboxed #-}
-  {-# INLINE unboxedOfArrayData #-}
-  arrayDataOfUnboxed (V_Int64 v)  = uniqueArrayOfVector v
-  unboxedOfArrayData !n v = V_Int64 (vectorOfUniqueArray n v)
+  {-# INLINE buffersOfUnboxed #-}
+  {-# INLINE unboxedOfBuffers #-}
+  buffersOfUnboxed (V_Int64 v)  = bufferOfVector scalarType v
+  unboxedOfBuffers !n v = V_Int64 (vectorOfBuffer scalarType n v)
 
 instance Unbox Word where
-  {-# INLINE arrayDataOfUnboxed #-}
-  {-# INLINE unboxedOfArrayData #-}
-  arrayDataOfUnboxed (V_Word v) = uniqueArrayOfVector v
-  unboxedOfArrayData !n v = V_Word (vectorOfUniqueArray n v)
+  {-# INLINE buffersOfUnboxed #-}
+  {-# INLINE unboxedOfBuffers #-}
+  buffersOfUnboxed (V_Word v) = bufferOfVector scalarType v
+  unboxedOfBuffers !n v = V_Word (vectorOfBuffer scalarType n v)
 
 instance Unbox Word8 where
-  {-# INLINE arrayDataOfUnboxed #-}
-  {-# INLINE unboxedOfArrayData #-}
-  arrayDataOfUnboxed (V_Word8 v) = uniqueArrayOfVector v
-  unboxedOfArrayData !n v = V_Word8 (vectorOfUniqueArray n v)
+  {-# INLINE buffersOfUnboxed #-}
+  {-# INLINE unboxedOfBuffers #-}
+  buffersOfUnboxed (V_Word8 v) = bufferOfVector scalarType v
+  unboxedOfBuffers !n v = V_Word8 (vectorOfBuffer scalarType n v)
 
 instance Unbox Word16 where
-  {-# INLINE arrayDataOfUnboxed #-}
-  {-# INLINE unboxedOfArrayData #-}
-  arrayDataOfUnboxed (V_Word16 v) = uniqueArrayOfVector v
-  unboxedOfArrayData !n v = V_Word16 (vectorOfUniqueArray n v)
+  {-# INLINE buffersOfUnboxed #-}
+  {-# INLINE unboxedOfBuffers #-}
+  buffersOfUnboxed (V_Word16 v) = bufferOfVector scalarType v
+  unboxedOfBuffers !n v = V_Word16 (vectorOfBuffer scalarType n v)
 
 instance Unbox Word32 where
-  {-# INLINE arrayDataOfUnboxed #-}
-  {-# INLINE unboxedOfArrayData #-}
-  arrayDataOfUnboxed (V_Word32 v) = uniqueArrayOfVector v
-  unboxedOfArrayData !n v = V_Word32 (vectorOfUniqueArray n v)
+  {-# INLINE buffersOfUnboxed #-}
+  {-# INLINE unboxedOfBuffers #-}
+  buffersOfUnboxed (V_Word32 v) = bufferOfVector scalarType v
+  unboxedOfBuffers !n v = V_Word32 (vectorOfBuffer scalarType n v)
 
 instance Unbox Word64 where
-  {-# INLINE arrayDataOfUnboxed #-}
-  {-# INLINE unboxedOfArrayData #-}
-  arrayDataOfUnboxed (V_Word64 v) = uniqueArrayOfVector v
-  unboxedOfArrayData !n v = V_Word64 (vectorOfUniqueArray n v)
+  {-# INLINE buffersOfUnboxed #-}
+  {-# INLINE unboxedOfBuffers #-}
+  buffersOfUnboxed (V_Word64 v) = bufferOfVector scalarType v
+  unboxedOfBuffers !n v = V_Word64 (vectorOfBuffer scalarType n v)
 
 instance Unbox Float where
-  {-# INLINE arrayDataOfUnboxed #-}
-  {-# INLINE unboxedOfArrayData #-}
-  arrayDataOfUnboxed (V_Float v) = uniqueArrayOfVector v
-  unboxedOfArrayData !n v = V_Float (vectorOfUniqueArray n v)
+  {-# INLINE buffersOfUnboxed #-}
+  {-# INLINE unboxedOfBuffers #-}
+  buffersOfUnboxed (V_Float v) = bufferOfVector scalarType v
+  unboxedOfBuffers !n v = V_Float (vectorOfBuffer scalarType n v)
 
 instance Unbox Double where
-  {-# INLINE arrayDataOfUnboxed #-}
-  {-# INLINE unboxedOfArrayData #-}
-  arrayDataOfUnboxed (V_Double v) = uniqueArrayOfVector v
-  unboxedOfArrayData !n v = V_Double (vectorOfUniqueArray n v)
+  {-# INLINE buffersOfUnboxed #-}
+  {-# INLINE unboxedOfBuffers #-}
+  buffersOfUnboxed (V_Double v) = bufferOfVector scalarType v
+  unboxedOfBuffers !n v = V_Double (vectorOfBuffer scalarType n v)
 
 instance (Unbox a, Unbox b) => Unbox (a, b) where
-  {-# INLINE arrayDataOfUnboxed #-}
-  arrayDataOfUnboxed (V_2 _ a b) =
-    (((), arrayDataOfUnboxed a), arrayDataOfUnboxed b)
+  {-# INLINE buffersOfUnboxed #-}
+  buffersOfUnboxed (V_2 _ a b) =
+    (((), buffersOfUnboxed a), buffersOfUnboxed b)
   --
-  {-# INLINE unboxedOfArrayData #-}
-  unboxedOfArrayData !n (((), a), b) =
-    V_2 n (unboxedOfArrayData n a)
-          (unboxedOfArrayData n b)
+  {-# INLINE unboxedOfBuffers #-}
+  unboxedOfBuffers !n (((), a), b) =
+    V_2 n (unboxedOfBuffers n a)
+          (unboxedOfBuffers n b)
 
 instance (Unbox a, Unbox b, Unbox c) => Unbox (a, b, c) where
-  {-# INLINE arrayDataOfUnboxed #-}
-  arrayDataOfUnboxed (V_3 _ a b c) =
-    ((((), arrayDataOfUnboxed a), arrayDataOfUnboxed b), arrayDataOfUnboxed c)
+  {-# INLINE buffersOfUnboxed #-}
+  buffersOfUnboxed (V_3 _ a b c) =
+    ((((), buffersOfUnboxed a), buffersOfUnboxed b), buffersOfUnboxed c)
   --
-  {-# INLINE unboxedOfArrayData #-}
-  unboxedOfArrayData !n ((((), a), b), c) =
-    V_3 n (unboxedOfArrayData n a)
-          (unboxedOfArrayData n b)
-          (unboxedOfArrayData n c)
+  {-# INLINE unboxedOfBuffers #-}
+  unboxedOfBuffers !n ((((), a), b), c) =
+    V_3 n (unboxedOfBuffers n a)
+          (unboxedOfBuffers n b)
+          (unboxedOfBuffers n c)
 
 instance (Unbox a, Unbox b, Unbox c, Unbox d) => Unbox (a, b, c, d) where
-  {-# INLINE arrayDataOfUnboxed #-}
-  arrayDataOfUnboxed (V_4 _ a b c d) =
-    (((((), arrayDataOfUnboxed a)
-          , arrayDataOfUnboxed b)
-          , arrayDataOfUnboxed c)
-          , arrayDataOfUnboxed d)
+  {-# INLINE buffersOfUnboxed #-}
+  buffersOfUnboxed (V_4 _ a b c d) =
+    (((((), buffersOfUnboxed a)
+          , buffersOfUnboxed b)
+          , buffersOfUnboxed c)
+          , buffersOfUnboxed d)
   --
-  {-# INLINE unboxedOfArrayData #-}
-  unboxedOfArrayData !n (((((), a), b), c), d) =
-    V_4 n (unboxedOfArrayData n a)
-          (unboxedOfArrayData n b)
-          (unboxedOfArrayData n c)
-          (unboxedOfArrayData n d)
+  {-# INLINE unboxedOfBuffers #-}
+  unboxedOfBuffers !n (((((), a), b), c), d) =
+    V_4 n (unboxedOfBuffers n a)
+          (unboxedOfBuffers n b)
+          (unboxedOfBuffers n c)
+          (unboxedOfBuffers n d)
 
 instance (Unbox a, Unbox b, Unbox c, Unbox d, Unbox e) => Unbox (a, b, c, d, e) where
-  {-# INLINE arrayDataOfUnboxed #-}
-  arrayDataOfUnboxed (V_5 _ a b c d e) =
-    ((((((), arrayDataOfUnboxed a)
-           , arrayDataOfUnboxed b)
-           , arrayDataOfUnboxed c)
-           , arrayDataOfUnboxed d)
-           , arrayDataOfUnboxed e)
+  {-# INLINE buffersOfUnboxed #-}
+  buffersOfUnboxed (V_5 _ a b c d e) =
+    ((((((), buffersOfUnboxed a)
+           , buffersOfUnboxed b)
+           , buffersOfUnboxed c)
+           , buffersOfUnboxed d)
+           , buffersOfUnboxed e)
   --
-  {-# INLINE unboxedOfArrayData #-}
-  unboxedOfArrayData !n ((((((), a), b), c), d), e) =
-    V_5 n (unboxedOfArrayData n a)
-          (unboxedOfArrayData n b)
-          (unboxedOfArrayData n c)
-          (unboxedOfArrayData n d)
-          (unboxedOfArrayData n e)
+  {-# INLINE unboxedOfBuffers #-}
+  unboxedOfBuffers !n ((((((), a), b), c), d), e) =
+    V_5 n (unboxedOfBuffers n a)
+          (unboxedOfBuffers n b)
+          (unboxedOfBuffers n c)
+          (unboxedOfBuffers n d)
+          (unboxedOfBuffers n e)
 
 instance (Unbox a, Unbox b, Unbox c, Unbox d, Unbox e, Unbox f) => Unbox (a, b, c, d, e, f) where
-  {-# INLINE arrayDataOfUnboxed #-}
-  arrayDataOfUnboxed (V_6 _ a b c d e f) =
-    (((((((), arrayDataOfUnboxed a)
-            , arrayDataOfUnboxed b)
-            , arrayDataOfUnboxed c)
-            , arrayDataOfUnboxed d)
-            , arrayDataOfUnboxed e)
-            , arrayDataOfUnboxed f)
+  {-# INLINE buffersOfUnboxed #-}
+  buffersOfUnboxed (V_6 _ a b c d e f) =
+    (((((((), buffersOfUnboxed a)
+            , buffersOfUnboxed b)
+            , buffersOfUnboxed c)
+            , buffersOfUnboxed d)
+            , buffersOfUnboxed e)
+            , buffersOfUnboxed f)
   --
-  {-# INLINE unboxedOfArrayData #-}
-  unboxedOfArrayData !n (((((((), a), b), c), d), e), f) =
-    V_6 n (unboxedOfArrayData n a)
-          (unboxedOfArrayData n b)
-          (unboxedOfArrayData n c)
-          (unboxedOfArrayData n d)
-          (unboxedOfArrayData n e)
-          (unboxedOfArrayData n f)
+  {-# INLINE unboxedOfBuffers #-}
+  unboxedOfBuffers !n (((((((), a), b), c), d), e), f) =
+    V_6 n (unboxedOfBuffers n a)
+          (unboxedOfBuffers n b)
+          (unboxedOfBuffers n c)
+          (unboxedOfBuffers n d)
+          (unboxedOfBuffers n e)
+          (unboxedOfBuffers n f)
 
 {--
 #if MIN_VERSION_vector(0,12,0)
@@ -227,9 +220,9 @@ instance Unbox a => Unbox (Complex a) where
 #else
 instance (RealFloat a, Unbox a) => Unbox (Complex a) where
 #endif
-  {-# INLINE arrayDataOfUnboxed #-}
-  {-# INLINE unboxedOfArrayData #-}
-  arrayDataOfUnboxed (V_Complex v2) = arrayDataOfUnboxed v2
-  unboxedOfArrayData !n v2 = V_Complex (unboxedOfArrayData n v2)
+  {-# INLINE buffersOfUnboxed #-}
+  {-# INLINE unboxedOfBuffers #-}
+  buffersOfUnboxed (V_Complex v2) = buffersOfUnboxed v2
+  unboxedOfBuffers !n v2 = V_Complex (unboxedOfBuffers n v2)
 --}
 

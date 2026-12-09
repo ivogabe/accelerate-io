@@ -26,10 +26,9 @@ module Data.Array.Accelerate.IO.Data.Vector.Storable (
 
 ) where
 
-import Data.Array.Accelerate.Array.Data                             ( ArrayData, GArrayDataR, ScalarArrayDataR )
-import Data.Array.Accelerate.Array.Unique
+import Data.Array.Accelerate.Array.Buffer
 import Data.Array.Accelerate.Error
-import Data.Array.Accelerate.Lifetime
+import Data.Array.Accelerate.Representation.Elt
 import Data.Array.Accelerate.Representation.Type
 import Data.Array.Accelerate.Sugar.Array                            hiding ( Vector )
 import Data.Array.Accelerate.Sugar.Elt
@@ -39,6 +38,8 @@ import qualified Data.Array.Accelerate.Representation.Array         as R
 import qualified Data.Array.Accelerate.Representation.Shape         as R
 
 import Data.Vector.Storable
+import Foreign.ForeignPtr
+import Foreign.Marshal.Utils
 import System.IO.Unsafe
 
 
@@ -51,10 +52,10 @@ import System.IO.Unsafe
 --
 --   * if @e :: (Double, Float)@, then @Vectors (EltR e) :: (((), Vector Double), Vector Float)@
 --
-type Vectors e = GArrayDataR Vector e
+type Vectors e = Distribute Vector e
 
 
--- | /O(1)/. Treat a set of storable vectors as Accelerate arrays. The type of
+-- | /O(n)/. Copies a set of storable vectors into Accelerate arrays. The type of
 -- elements @e@ in the output Accelerate array determines the structure  of the
 -- collection that will be required as the second argument. See 'Vectors'.
 --
@@ -63,52 +64,22 @@ type Vectors e = GArrayDataR Vector e
 --
 {-# INLINE fromVectors #-}
 fromVectors :: forall sh e. (HasCallStack, Shape sh, Elt e) => sh -> Vectors (EltR e) -> Array sh e
-fromVectors sh vecs = Array (R.Array (fromElt sh) (aux (eltR @e) vecs))
+fromVectors sh vecs = Array $ R.Array (fromElt sh) $ mapDistribute f (eltR @e) vecs
   where
-    wrap :: Storable a => Vector a -> Int -> UniqueArray a
-    wrap v w
-      = boundsCheck "shape mismatch" (vsize `quot` w == size sh)
-      $ unsafePerformIO $ newUniqueArray fp
+    n = size sh
+
+    f :: ScalarType t -> Vector t -> Buffer t
+    f tp vec = boundsCheck "shape mismatch" (vsize == n) $ unsafePerformIO $ do
+      -- We cannot reuse the memory from the Vector, since Accelerate places
+      -- header before each allocation (and always expects that header to be
+      -- there).
+      MutableBuffer newFptr <- newBuffer tp n
+      withForeignPtr vecFptr $ \vecPtr ->
+        withForeignPtr newFptr $ \newPtr ->
+          copyBytes newPtr vecPtr (n * scalarTypeSize tp)
+      return $ Buffer newFptr
       where
-        (fp, vsize) = unsafeToForeignPtr0 v
-
-    aux :: TypeR a -> Vectors a -> ArrayData a
-    aux TupRunit           ()      = ()
-    aux (TupRpair aR1 aR2) (a1,a2) = (aux aR1 a1, aux aR2 a2)
-    aux (TupRsingle aR)    a       = scalar aR a
-
-    scalar :: ScalarType a -> Vectors a -> ArrayData a
-    scalar (SingleScalarType t) a = single t a 1
-    scalar (VectorScalarType t) a = vector t a
-
-    vector :: VectorType a -> Vectors a -> ArrayData a
-    vector (VectorType w t) a
-      | SingleArrayDict <- singleArrayDict t
-      = single t a w
-
-    single :: SingleType a -> Vectors a -> Int -> ArrayData a
-    single (NumSingleType t) = num t
-
-    num :: NumType a -> Vectors a -> Int -> ArrayData a
-    num (IntegralNumType t) = integral t
-    num (FloatingNumType t) = floating t
-
-    integral :: IntegralType a -> Vectors a -> Int -> ArrayData a
-    integral TypeInt    = wrap
-    integral TypeInt8   = wrap
-    integral TypeInt16  = wrap
-    integral TypeInt32  = wrap
-    integral TypeInt64  = wrap
-    integral TypeWord   = wrap
-    integral TypeWord8  = wrap
-    integral TypeWord16 = wrap
-    integral TypeWord32 = wrap
-    integral TypeWord64 = wrap
-
-    floating :: FloatingType a -> Vectors a -> Int -> ArrayData a
-    floating TypeHalf   = wrap
-    floating TypeFloat  = wrap
-    floating TypeDouble = wrap
+        (vecFptr, vsize) = unsafeToForeignPtr0 vec
 
 
 -- | /O(1)/. Turn the Accelerate array into a collection of storable 'Vector's.
@@ -119,82 +90,8 @@ fromVectors sh vecs = Array (R.Array (fromElt sh) (aux (eltR @e) vecs))
 --
 {-# INLINE toVectors #-}
 toVectors :: forall sh e. (Shape sh, Elt e) => Array sh e -> Vectors (EltR e)
-toVectors (Array (R.Array sh adata)) = aux (eltR @e) adata
+toVectors (Array (R.Array sh buffers)) = mapDistribute f (eltR @e) buffers
   where
-    wrap :: Storable a => UniqueArray a -> Int -> Vector a
-    wrap ua w = unsafeFromForeignPtr0 (unsafeGetValue (uniqueArrayData ua)) (n * w)
-    n         = R.size (shapeR @sh) sh
-
-    aux :: TypeR a -> ArrayData a -> Vectors a
-    aux TupRunit           ()      = ()
-    aux (TupRpair aR1 aR2) (a1,a2) = (aux aR1 a1, aux aR2 a2)
-    aux (TupRsingle aR)    a       = scalar aR a
-
-    scalar :: ScalarType a -> ArrayData a -> Vectors a
-    scalar (SingleScalarType t) a = single t a 1
-    scalar (VectorScalarType t) a = vector t a
-
-    vector :: VectorType a -> ArrayData a -> Vectors a
-    vector (VectorType w t) a
-      | SingleArrayDict <- singleArrayDict t
-      = single t a w
-
-    single :: SingleType a -> ArrayData a -> Int -> Vectors a
-    single (NumSingleType t) = num t
-
-    num :: NumType a -> ArrayData a -> Int -> Vectors a
-    num (IntegralNumType t) = integral t
-    num (FloatingNumType t) = floating t
-
-    integral :: IntegralType a -> ArrayData a -> Int -> Vectors a
-    integral TypeInt    = wrap
-    integral TypeInt8   = wrap
-    integral TypeInt16  = wrap
-    integral TypeInt32  = wrap
-    integral TypeInt64  = wrap
-    integral TypeWord   = wrap
-    integral TypeWord8  = wrap
-    integral TypeWord16 = wrap
-    integral TypeWord32 = wrap
-    integral TypeWord64 = wrap
-
-    floating :: FloatingType a -> ArrayData a -> Int -> Vectors a
-    floating TypeHalf   = wrap
-    floating TypeFloat  = wrap
-    floating TypeDouble = wrap
-
-
-
-data SingleArrayDict a where
-  SingleArrayDict :: ( GArrayDataR Vector a ~ Vector (ScalarArrayDataR a)
-                     , GArrayDataR UniqueArray a ~ UniqueArray (ScalarArrayDataR a)
-                     , ScalarArrayDataR a ~ a )
-                  => SingleArrayDict a
-
-singleArrayDict :: SingleType a -> SingleArrayDict a
-singleArrayDict = single
-  where
-    single :: SingleType a -> SingleArrayDict a
-    single (NumSingleType t) = num t
-
-    num :: NumType a -> SingleArrayDict a
-    num (IntegralNumType t) = integral t
-    num (FloatingNumType t) = floating t
-
-    integral :: IntegralType a -> SingleArrayDict a
-    integral TypeInt    = SingleArrayDict
-    integral TypeInt8   = SingleArrayDict
-    integral TypeInt16  = SingleArrayDict
-    integral TypeInt32  = SingleArrayDict
-    integral TypeInt64  = SingleArrayDict
-    integral TypeWord   = SingleArrayDict
-    integral TypeWord8  = SingleArrayDict
-    integral TypeWord16 = SingleArrayDict
-    integral TypeWord32 = SingleArrayDict
-    integral TypeWord64 = SingleArrayDict
-
-    floating :: FloatingType a -> SingleArrayDict a
-    floating TypeHalf   = SingleArrayDict
-    floating TypeFloat  = SingleArrayDict
-    floating TypeDouble = SingleArrayDict
-
+    sz = R.size (shapeR @sh) sh
+    f :: ScalarType t -> Buffer t -> Vector t
+    f _ (Buffer fptr) = unsafeFromForeignPtr0 fptr sz
