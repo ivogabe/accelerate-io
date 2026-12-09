@@ -25,11 +25,10 @@
 --
 
 module Data.Array.Accelerate.IO.Data.Vector.Generic.Mutable (
-  MArray, MVector
+  MArray(..), MVector
 ) where
 
 import Data.Array.Accelerate.Array.Buffer
-import Data.Array.Accelerate.Lifetime
 import Data.Array.Accelerate.Representation.Elt
 import Data.Array.Accelerate.Representation.Type
 import Data.Array.Accelerate.Sugar.Elt
@@ -46,7 +45,6 @@ import Foreign.Storable
 import Foreign.Ptr
 import Prelude                                                      hiding ( length )
 
-import GHC.Base
 import GHC.ForeignPtr
 
 
@@ -68,7 +66,7 @@ instance Elt e => V.MVector MVector e where
   {-# INLINE basicInitialize  #-}
   {-# INLINE basicUnsafeRead  #-}
   {-# INLINE basicUnsafeWrite #-}
-  {-# INLINE basicUnsafeClear #-}
+  {-# INLINE basicClear #-}
   {-# INLINE basicSet         #-}
   {-# INLINE basicUnsafeCopy  #-}
   basicLength (MArray _ ((), n) _) = n
@@ -137,7 +135,7 @@ instance Elt e => V.MVector MVector e where
         | Refl <- reprIsSingle @ScalarType @a @MutableBuffer t
         , MutableBuffer afptr <- a
         , MutableBuffer bfptr <- b
-        , ScalarArrayDict <- scalarArrayDict t
+        , sz <- scalarTypeSize t
         = withForeignPtr afptr $ \aptr ->
           withForeignPtr bfptr $ \bptr ->
-            copyBytes aptr bptr (n * sizeOf (undefined::a))
+            copyBytes (plusPtr aptr (dstOffset * sz)) (plusPtr bptr (srcOffset * sz)) (n * sz)
